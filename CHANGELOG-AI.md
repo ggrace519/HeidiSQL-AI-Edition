@@ -4,6 +4,8 @@ Changes of the AI Edition fork. Upstream HeidiSQL changes are listed in [CHANGEL
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Added
 - **The AI assistant is now a conversation:** refine a query over several messages. Each message
   works on the SQL as it is in the query editor at that moment, including your own changes, or on
