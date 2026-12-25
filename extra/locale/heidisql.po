@@ -6970,8 +6970,8 @@ msgstr "Key status:"
 msgid "Temperature:"
 msgstr "Temperature:"
 
-msgid "Schema context (characters):"
-msgstr "Schema context (characters):"
+msgid "Context size (characters):"
+msgstr "Context size (characters):"
 
 msgid "Read timeout (seconds):"
 msgstr "Read timeout (seconds):"
@@ -7123,8 +7123,8 @@ msgstr "Manage..."
 msgid "Edit AI providers in the preferences"
 msgstr "Edit AI providers in the preferences"
 
-msgid "Sent to the provider with each request: table and column names, types, keys, comments, approximate row counts, the notes below, and the SQL or question you ask about. No table data."
-msgstr "Sent to the provider with each request: table and column names, types, keys, comments, approximate row counts, the notes below, and the SQL or question you ask about. No table data."
+msgid "Sent to the provider with each request: table and column names, types, keys, comments, approximate row counts, the notes below, your message with the earlier ones of the conversation, and the SQL in the query editor (or only the selected part), including any values in it. No table data."
+msgstr "Sent to the provider with each request: table and column names, types, keys, comments, approximate row counts, the notes below, your message with the earlier ones of the conversation, and the SQL in the query editor (or only the selected part), including any values in it. No table data."
 
 msgid "Shared data:"
 msgstr "Shared data:"
@@ -7341,14 +7341,11 @@ msgstr "Context sent..."
 msgid "Show exactly what was sent to the AI provider with the last question"
 msgstr "Show exactly what was sent to the AI provider with the last question"
 
-msgid "The answer contains several SQL blocks. Choose the one to insert or copy."
-msgstr "The answer contains several SQL blocks. Choose the one to insert or copy."
-
 msgid "Describe the query you need, e.g. \"Customers without orders in 2024\""
 msgstr "Describe the query you need, e.g. \"Customers without orders in 2024\""
 
-msgid "Send the question to the AI provider (Ctrl+Enter)"
-msgstr "Send the question to the AI provider (Ctrl+Enter)"
+msgid "Send the message to the AI provider (Enter). Shift+Enter starts a new line."
+msgstr "Send the message to the AI provider (Enter). Shift+Enter starts a new line."
 
 msgid "Start a new conversation in this query tab"
 msgstr "Start a new conversation in this query tab"
@@ -7364,9 +7361,6 @@ msgstr "The answer was empty."
 
 msgid "Error: %s"
 msgstr "Error: %s"
-
-msgid "Block %d: %s"
-msgstr "Block %d: %s"
 
 msgid "Changes the database structure (DDL). Review it before running."
 msgstr "Changes the database structure (DDL). Review it before running."
@@ -7481,3 +7475,21 @@ msgstr "The SQL is too long to send. Select the statement to work on first."
 
 msgid "The query failed in database \"%s\". Select that database to fix it."
 msgstr "The query failed in database \"%s\". Select that database to fix it."
+
+msgid "Copy message"
+msgstr "Copy message"
+
+msgid "The selected SQL is too long to send. Select a smaller part."
+msgstr "The selected SQL is too long to send. Select a smaller part."
+
+msgid "The editor text is too long to send along. Select the part your message is about."
+msgstr "The editor text is too long to send along. Select the part your message is about."
+
+msgid "Sent along: selected SQL, %d line(s)"
+msgstr "Sent along: selected SQL, %d line(s)"
+
+msgid "Sent along: SQL in the editor, %d line(s)"
+msgstr "Sent along: SQL in the editor, %d line(s)"
+
+msgid "Send"
+msgstr "Send"

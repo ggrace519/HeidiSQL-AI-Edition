@@ -20,8 +20,9 @@ type
     Id: Integer;
     Task: TAiTask;
     Title: String;          // Shown in the panel, e.g. the question or "Explain query"
-    UserMessage: String;    // Task message as sent; becomes history
-    ContextSent: String;    // System message as sent, for the "Context sent" view
+    HistoryMessage: String; // The request as sent along with later ones, see HistoryPrompt
+    ContextSent: String;    // Everything sent with this turn, for the "Context sent" view
+    TableText: String;      // The user's words and SQL, scanned for table names by follow-ups
     Answer: String;
     Reasoning: String;
     State: TAiTurnState;
@@ -44,7 +45,8 @@ type
   public
     constructor Create;
     // Starts a turn in streaming state, returns its id
-    function StartTurn(Task: TAiTask; const Title, UserMessage, ContextSent: String): Integer;
+    function StartTurn(Task: TAiTask; const Title, HistoryMessage, ContextSent: String;
+      const TableText: String = ''): Integer;
     // Index of a turn id, -1 when the turn no longer exists
     function IndexOfTurn(TurnId: Integer): Integer;
     // These return False and do nothing when the turn no longer exists or is not streaming
@@ -53,9 +55,14 @@ type
     function FinishTurn(TurnId: Integer; const Usage: TAiUsage): Boolean;
     function FailTurn(TurnId: Integer; Kind: TAiErrorKind; const Message: String): Boolean;
     function CancelTurn(TurnId: Integer): Boolean;
-    // Earlier successful turns as user/assistant messages, oldest first, at most MaxHistoryTurns.
-    // Reasoning is never sent back; long answers are shortened.
-    function History: TAiChatMessages;
+    // Earlier successful turns as user/assistant messages, oldest first, at most MaxHistoryTurns
+    // and about MaxChars characters; the oldest turns are left out first. Reasoning is never sent
+    // back. Long answers are shortened, except the latest one, which a follow-up works on: it is
+    // only cut at MaxChars.
+    function History(MaxChars: Integer = MaxInt): TAiChatMessages;
+    // Texts of the last turns, newest first, to find the tables the conversation is about. Also
+    // of failed and cancelled turns, as the user may just ask again.
+    function RecentTexts: TStringArray;
     // Remembers the last failed query of the tab, for "Fix error"
     // Database is where the query ran, so a fix is not asked for with another database's schema
     procedure SetQueryError(const Sql, Message, Database: String);
@@ -72,7 +79,7 @@ type
 implementation
 
 uses
-  ai.text;
+  Math, ai.text;
 
 constructor TAiConversation.Create;
 begin
@@ -91,7 +98,8 @@ begin
   Result := FTurns[Index];
 end;
 
-function TAiConversation.StartTurn(Task: TAiTask; const Title, UserMessage, ContextSent: String): Integer;
+function TAiConversation.StartTurn(Task: TAiTask; const Title, HistoryMessage, ContextSent: String;
+  const TableText: String = ''): Integer;
 var
   i: Integer;
 begin
@@ -103,8 +111,9 @@ begin
   FTurns[i].Id := Result;
   FTurns[i].Task := Task;
   FTurns[i].Title := Title;
-  FTurns[i].UserMessage := UserMessage;
+  FTurns[i].HistoryMessage := HistoryMessage;
   FTurns[i].ContextSent := ContextSent;
+  FTurns[i].TableText := TableText;
   FTurns[i].State := tsStreaming;
 end;
 
@@ -176,32 +185,45 @@ begin
   end;
 end;
 
-function TAiConversation.History: TAiChatMessages;
+function TAiConversation.History(MaxChars: Integer = MaxInt): TAiChatMessages;
+const
+  CUTMARK = #10'[...]';
 var
-  i, First, Taken: Integer;
-  Answer: String;
+  i, Taken, Used: Integer;
+  Question, Answer: String;
 begin
   Result := nil;
-  // Walk back to find the oldest of the last MaxHistoryTurns successful turns
-  First := Length(FTurns);
   Taken := 0;
+  Used := 0;
   for i:=High(FTurns) downto 0 do begin
     if Taken >= FMaxHistoryTurns then
       Break;
-    if (FTurns[i].State = tsDone) and (StripThinking(FTurns[i].Answer) <> '') then begin
-      First := i;
-      Inc(Taken);
-    end;
-  end;
-  for i:=First to High(FTurns) do begin
-    if (FTurns[i].State <> tsDone) or (StripThinking(FTurns[i].Answer) = '') then
+    // Reasoning written inline is not sent back
+    Answer := StripThinking(FTurns[i].Answer);
+    if (FTurns[i].State <> tsDone) or (Answer = '') then
       Continue;
-    // Reasoning written inline is not sent back; long answers are shortened
-    Answer := Utf8Truncate(StripThinking(FTurns[i].Answer), FMaxHistoryAnswerChars, #10'[...]');
-    SetLength(Result, Length(Result) + 2);
-    Result[High(Result)-1] := AiChatMessage(crUser, FTurns[i].UserMessage);
-    Result[High(Result)] := AiChatMessage(crAssistant, Answer);
+    Question := FTurns[i].HistoryMessage;
+    if Taken = 0 then begin
+      Question := Utf8Truncate(Question, MaxChars div 2, CUTMARK);
+      Answer := Utf8Truncate(Answer, MaxChars - Length(Question), CUTMARK);
+    end else begin
+      Answer := Utf8Truncate(Answer, FMaxHistoryAnswerChars, CUTMARK);
+      if Used + Length(Question) + Length(Answer) > MaxChars then
+        Break;
+    end;
+    Inc(Used, Length(Question) + Length(Answer));
+    Inc(Taken);
+    Result := [AiChatMessage(crUser, Question), AiChatMessage(crAssistant, Answer)] + Result;
   end;
+end;
+
+function TAiConversation.RecentTexts: TStringArray;
+var
+  i: Integer;
+begin
+  Result := nil;
+  for i:=High(FTurns) downto Max(0, Length(FTurns) - FMaxHistoryTurns) do
+    Result := Result + [FTurns[i].TableText + #10 + StripThinking(FTurns[i].Answer)];
 end;
 
 procedure TAiConversation.SetQueryError(const Sql, Message, Database: String);

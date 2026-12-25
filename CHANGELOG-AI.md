@@ -4,6 +4,32 @@ Changes of the AI Edition fork. Upstream HeidiSQL changes are listed in [CHANGEL
 
 ## [Unreleased]
 
+### Added
+- **The AI assistant is now a conversation:** refine a query over several messages. Each message
+  works on the SQL as it is in the query editor at that moment, including your own changes, or on
+  the selected part.
+- **Follow-ups without naming tables:** "add their address" works in large databases too. The
+  assistant remembers the tables of the conversation and finds tables by a part of their name.
+- **Questions instead of guesses:** when a request is unclear, the assistant asks a short question
+  back.
+- **Chat view:** messages and answers are shown as a chat with highlighted SQL. Every SQL block of
+  every answer, not only the last one, has its own Insert, Replace and Copy buttons and its own
+  warning when it changes data. Right-click a message to copy it.
+
+### Changed
+- **The SQL in the query editor is now sent to the AI provider with every message**, including any
+  values written in it, in all sessions where the assistant is enabled. A line above the prompt box
+  shows what is sent along. Before, "Generate SQL" sent only the question.
+- Enter sends a message, Shift+Enter starts a new line. Ctrl+Enter still sends.
+- Explain, Optimize and Fix error can be followed up with normal messages in the same conversation.
+- Earlier messages, the editor's SQL and the schema now share the provider's context size, so long
+  conversations stay small enough for local models; the oldest messages are left out first. The
+  setting in Preferences > AI providers is now called "Context size" instead of "Schema context".
+
+### Fixed
+- "Context sent..." showed only the instructions and the schema. It now shows the complete request,
+  with the earlier messages and the question.
+
 ## [0.3.2] - 2026-11-25
 
 ### Fixed

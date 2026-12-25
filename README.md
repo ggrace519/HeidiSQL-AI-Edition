@@ -12,7 +12,7 @@ a local one such as Ollama, so nothing leaves your computer, or any OpenAI-compa
 [![License](https://img.shields.io/github/license/ggrace519/HeidiSQL-AI-Edition?logo=github)](https://github.com/ggrace519/HeidiSQL-AI-Edition/blob/lazarus/LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ggrace519/HeidiSQL-AI-Edition/total?logo=github)](https://github.com/ggrace519/HeidiSQL-AI-Edition/releases)
 
-![The AI assistant panel on the right has written a query for a SQLite demo shop database](docs/ai-assistant.png)
+![The AI assistant panel on the right: a query for a demo shop database, refined by a second message](docs/ai-assistant.png)
 
 Everything else is HeidiSQL: a desktop SQL client for MariaDB, MySQL, PostgreSQL, Microsoft SQL
 Server, SQLite, Interbase and Firebird. The AI Edition is built from the HeidiSQL
@@ -22,15 +22,17 @@ being redeveloped on FreeTDS and is not yet fully mature.
 
 ## Features
 
-- **Generate SQL:** describe a query in your own words. The assistant writes SQL for the selected
-  database from its tables, columns and keys, and streams the answer into a side panel. Insert,
-  Replace or Copy put it into the query editor; nothing is executed.
+- **Write SQL in a conversation:** describe a query in your own words, then refine it: "add their
+  address", "only from last month". The assistant works from the SQL in your editor, including your
+  own changes, and asks back when a request is unclear. Insert, Replace or Copy the SQL of any
+  answer; nothing is executed.
 - **Explain, Optimize and Fix error:** a plain-language explanation of a query, a faster version
-  with index suggestions, or corrected SQL after a query fails.
+  with index suggestions, or corrected SQL after a query fails, all in the same conversation.
 - **Your choice of AI server:** Ollama, LM Studio, vLLM, OpenRouter, OpenAI or any
   OpenAI-compatible server. API keys stay in the system keychain, never in HeidiSQL's settings.
 - **Off until you enable it, per session.** Only the schema (names, types, keys, comments,
-  approximate row counts), your notes and the SQL in question are sent, never table data.
+  approximate row counts), your notes, the conversation and the SQL in the query editor are sent,
+  never table data.
   **Context sent...** shows exactly what went to the server.
 - **Separate settings** (`~/.config/heidisql-ai/`), with an offer on first start to copy sessions
   and preferences from a stock HeidiSQL.

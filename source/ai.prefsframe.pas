@@ -190,7 +190,7 @@ begin
   FSpinContext.MinValue := 1000;
   FSpinContext.MaxValue := 1000000;
   FSpinContext.Increment := 1000;
-  FRows.AddRow(_('Schema context (characters):'), FSpinContext);
+  FRows.AddRow(_('Context size (characters):'), FSpinContext);
   FSpinTimeout := TSpinEdit.Create(Self);
   FSpinTimeout.MinValue := 5;
   FSpinTimeout.MaxValue := 3600;
