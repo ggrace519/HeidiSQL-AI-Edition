@@ -254,3 +254,34 @@ superseded by ADR-010, the Tags point (manually pushed tags) by ADR-011
   `StreamToClipboard` (`apphelpers.pas`, short hook) sets the text with `AsText`, which adds the
   NUL only where the widgetset needs it, and adds HTML only when there is some. Revert to the
   plain `SetAsHtml` call with Lazarus 5.0.
+
+## ADR-014: The assistant as a conversation about the editor's SQL
+**Date:** 2026-12-24 · **Status:** accepted; replaces ADR-006's prompt order for the editor's SQL and
+extends ADR-008's panel
+
+- **The editor is the source of truth:** every message carries the editor's current SQL (or the
+  selection), placed before the question. Earlier questions are repeated without their editor
+  SQL, so only one version is marked as current. Earlier Explain, Optimize and Fix error turns keep
+  a shortened copy of their SQL, as they make no sense without it.
+- **Privacy:** this sends literals in the editor's SQL to the provider, which Generate did not do
+  before. The line above the prompt box and the session's "Shared data" text say so. The opt-in per
+  session (ADR-005) is unchanged, and there is still no table data and no execution.
+- **Tables of the conversation:** the texts of the last six turns are scanned for table names again
+  on every request instead of storing a table list, so renamed or dropped tables need no handling.
+  Tables whose name only partly matches the question are guesses, so at most five are added.
+- **One budget:** the profile's context size covers the editor's SQL (at most half), the history (at
+  least a quarter) and the schema (the rest). Before, up to six answers came on top of it. The
+  fixed instructions, the notes and the question are not counted, and a schema minimum can exceed
+  sizes below 4,000. SQL of Explain and Optimize is still not limited to the budget.
+- **Oversized editor text:** left out with a visible note, as the question may have nothing to do
+  with a long script. An oversized selection is refused, as it says what the question is about.
+- **Clarifying questions are a prompt rule**, not a protocol: the question is a normal answer, and
+  the reply is a normal message. The first wording ("choose the obvious reading") made a 35B model
+  guess in 16 of 20 unclear requests. The final one asked in 20 of 20, and in 21 of 24 with words
+  the prompt does not mention, without asking back on clear requests that had their tables'
+  columns. A rule to check columns first stopped answers that began with a wrong statement and
+  corrected it below. Small models (7B) were not measured.
+- **Chat view:** built from LCL controls with their positions set in code (`ai.chatview`,
+  `ai.turnview`, `ai.sqlcard`), not from a browser control, which would add a dependency. SQL is
+  shown in read-only SynEdit controls; other text in labels, which cannot be selected, so messages
+  have a "Copy message" menu item.

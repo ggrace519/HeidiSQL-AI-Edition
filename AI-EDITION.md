@@ -1,6 +1,6 @@
 # HeidiSQL AI Edition
 
-*As of 2026-10-28, version 0.2.0.*
+*As of 2026-12-24, version 0.3.2 and later.*
 
 This fork of the HeidiSQL Lazarus/FreePascal port adds an AI assistant that helps write and
 understand SQL for the database you are connected to. It is developed on top of the upstream
@@ -74,8 +74,11 @@ session and open the **LLM Settings** tab:
   as units, status codes or conventions.
 
 Sent to the provider with each request: table and column names, types, keys, comments,
-approximate row counts, the notes, and the SQL or question being asked about. No table data. For
-sensitive databases, use a local provider such as Ollama, so nothing leaves the computer.
+approximate row counts, the notes, your message with the earlier ones of the conversation, and the
+SQL in the query editor (or only the selected part). No table data, but **values written in the
+SQL are sent**, for example an e-mail address in a `WHERE` clause. A line above the prompt box
+says what is sent along from the editor. For sensitive databases, use a local provider such as
+Ollama, so nothing leaves the computer.
 
 **File > Export settings** includes these session settings (also the notes), but not the AI
 providers. After importing on another computer, sessions whose provider does not exist there
@@ -89,17 +92,32 @@ it and puts the cursor into its prompt box.
 
 1. Select a database (or one of its tables) in the tree. Without one, Generate SQL stays disabled,
    because the model needs the schema to write correct SQL.
-2. Describe the query and press **Generate SQL** or Ctrl+Enter. The answer streams into the panel,
-   without the model's Markdown code fence lines (```` ```sql ````); the SQL itself is shown as is.
-3. **Insert** puts the SQL at the cursor of the query editor, **Replace** replaces the editor's
-   text, **Copy** copies it. Generated SQL is never executed; Ctrl+Z undoes Insert and Replace.
-   When an answer has several SQL blocks, a list chooses which one to use.
+2. Describe the query and press **Send** or Enter (Shift+Enter starts a new line). The answer
+   streams into the panel.
+3. Every SQL block of every answer has its own buttons: **Insert** puts the SQL at the cursor of the
+   query editor, **Replace** replaces the editor's text, **Copy** copies it. Generated SQL is never
+   executed; Ctrl+Z undoes Insert and Replace.
 4. SQL that changes data (DML) or the structure (DDL) gets a red warning.
 
-Each query tab has its own conversation; follow-up questions include the last answers. **Clear**
-starts over, closing the tab forgets it. Conversations are not saved. **Context sent...** shows
-exactly what went to the provider with the last question. Only one question runs at a time;
-**Cancel** stops it.
+### Refining a query
+
+Keep writing to refine the result: "add their address", "only from last month".
+
+- Each message includes the SQL as it is in the query editor at that moment, so your own changes
+  are kept. Select a part to work on that part only.
+- Editor text longer than half of the provider's **Context size** (Preferences > AI providers), or
+  than 100,000 characters, is not sent along. The panel then asks you to select the part your
+  message is about.
+- The tables of the last questions and answers are sent with their columns again, so a follow-up
+  does not need to name them, also in databases with hundreds of tables. A table is also found by a
+  part of its name: "address" finds `customer_addresses`.
+- When a request is unclear, such as "show the best customers", the assistant asks a short
+  question back instead of guessing. How reliably it does so depends on the model.
+
+Right-click a message to copy it, or to see what was sent with it. **Context sent...** shows the
+complete last request. Each query tab has its own conversation. **Clear** starts over, closing the
+tab forgets it, and conversations are not saved. Only one question runs at a time; **Cancel** stops
+it. In long conversations, the oldest messages are no longer sent.
 
 ## Explaining, optimizing and fixing queries
 
@@ -115,10 +133,13 @@ The Query menu and the query editor's context menu also offer:
   does not. The fix is asked with the schema of the database the query ran in, so that
   database must still be selected.
 
+They are part of the tab's conversation, so you can ask about the explanation or refine the
+corrected query with a normal message.
+
 Text typed into the prompt box before choosing one of these is sent along as a remark, e.g.
 "focus on the joins". As with Generate SQL, nothing is executed.
 
-Tables mentioned in the question or in the editor's SQL, the table selected in the tree, and
+Tables mentioned in the conversation or in the editor's SQL, the table selected in the tree, and
 their foreign key neighbours are sent with their columns; other tables only by name, within the
 provider's context size. While a query is running, only schema data that is already loaded is
 sent.

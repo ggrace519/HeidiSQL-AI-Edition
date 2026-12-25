@@ -61,9 +61,25 @@ function DefaultContextBudget: TAiContextBudget;
 // Only the first 200000 bytes of Text are scanned.
 function FindMentionedTables(const Text: String; const TableNames: TStringArray): TStringArray;
 
-// Tables to load in detail, by priority: mentioned in Prompt, used in Sql, the active object,
-// then all tables if there are no more than MaxDetail. Deduplicated, at most MaxDetail entries.
-function PlanDetailTables(const TableNames: TStringArray; const Prompt, Sql, ActiveObject: String;
+// Tables whose name contains a word of Prompt as one of its parts ("address" finds
+// "customer_addresses"), not yet in Known. Tables which also share a part with a table in Known
+// come first. Common words are ignored. At most MaxCount entries.
+function FindPartlyMentionedTables(const Prompt: String; const TableNames, Known: TStringArray;
+  MaxCount: Integer): TStringArray;
+
+type
+  // Where to look for the tables a request is about
+  TAiTableSources = record
+    Prompt: String;
+    Sql: String;
+    ActiveObject: String;  // Selected in the database tree, may be empty
+    Recent: TStringArray;  // Earlier turns of the conversation, newest first
+  end;
+
+// Tables to load in detail, by priority: mentioned in Prompt, used in Sql, in the latest turn,
+// partly mentioned in Prompt, in older turns, the active object, then all tables if there are no
+// more than MaxDetail. Deduplicated, at most MaxDetail entries.
+function PlanDetailTables(const TableNames: TStringArray; const Sources: TAiTableSources;
   MaxDetail: Integer): TStringArray;
 
 // Tables referenced by foreign keys of the given detailed tables, not yet in Detailed
@@ -77,11 +93,19 @@ function FormatSchemaContext(const Tables: TAiSchemaTables; const DetailOrder: T
 implementation
 
 uses
-  Classes, StrUtils, ai.text;
+  Classes, Math, StrUtils, ai.text;
 
 const
   // Text beyond this is not scanned for table names, so a huge script cannot stall the UI
   MAXSCANBYTES = 200000;
+  // Partly matching names are guesses, so only a few may take room from the other tables
+  MAXPARTLYMENTIONED = 5;
+  MINPARTLEN = 3;
+  // Words of ordinary requests which say nothing about a table
+  COMMONWORDS: array[0..37] of String = ('add', 'all', 'and', 'are', 'but', 'can', 'column', 'data',
+    'each', 'for', 'from', 'get', 'give', 'has', 'have', 'her', 'his', 'how', 'its', 'list', 'make',
+    'not', 'now', 'only', 'per', 'query', 'row', 'show', 'table', 'that', 'the', 'their', 'them',
+    'thi', 'this', 'use', 'where', 'with');
 
 function DefaultContextBudget: TAiContextBudget;
 begin
@@ -183,18 +207,123 @@ begin
   end;
 end;
 
-function PlanDetailTables(const TableNames: TStringArray; const Prompt, Sql, ActiveObject: String;
+// Singular, lowercase parts of an identifier: "customerAddresses" and "customer_addresses" both
+// give "customer" and "address"
+procedure CollectNameParts(const Name: String; Parts: TStringList);
+var
+  Spaced: String;
+  i: Integer;
+  Words: TStringList;
+begin
+  Spaced := '';
+  for i:=1 to Length(Name) do begin
+    if (i > 1) and (Name[i] in ['A'..'Z']) and (Name[i-1] in ['a'..'z', '0'..'9']) then
+      Spaced := Spaced + ' ';
+    if Name[i] in ['_', '$'] then
+      Spaced := Spaced + ' '
+    else
+      Spaced := Spaced + Name[i];
+  end;
+  Words := NewWordSet;
+  try
+    CollectWords(Spaced, Words);
+    for i:=0 to Words.Count-1 do begin
+      if Length(Words[i]) >= MINPARTLEN then
+        Parts.Add(Singular(Words[i]));
+    end;
+  finally
+    Words.Free;
+  end;
+end;
+
+function FindPartlyMentionedTables(const Prompt: String; const TableNames, Known: TStringArray;
+  MaxCount: Integer): TStringArray;
+var
+  Asked, KnownParts, Parts: TStringList;
+  Scores: array of Integer;
+  Name, CommonWord: String;
+  i, p, Best, Dummy, Hits: Integer;
+  Related: Boolean;
+begin
+  Result := nil;
+  Asked := NewWordSet;
+  KnownParts := NewWordSet;
+  Parts := NewWordSet;
+  try
+    CollectNameParts(Prompt, Asked);
+    for CommonWord in COMMONWORDS do begin
+      if Asked.Find(CommonWord, Dummy) then
+        Asked.Delete(Dummy);
+    end;
+    if Asked.Count = 0 then
+      Exit;
+    for Name in Known do
+      CollectNameParts(Name, KnownParts);
+    SetLength(Scores, Length(TableNames));
+    for i:=0 to High(TableNames) do begin
+      Scores[i] := 0;
+      if IndexOfText(Known, TableNames[i]) >= 0 then
+        Continue;
+      Parts.Clear;
+      CollectNameParts(TableNames[i], Parts);
+      Hits := 0;
+      Related := False;
+      for p:=0 to Parts.Count-1 do begin
+        if Asked.Find(Parts[p], Dummy) then
+          Inc(Hits)
+        else if KnownParts.Find(Parts[p], Dummy) then
+          Related := True;
+      end;
+      // More matching words win, then relation to a known table, then the shorter name
+      if Hits > 0 then
+        Scores[i] := Hits * 100 + IfThen(Related, 50, 0) + 20 - Min(Parts.Count, 10);
+    end;
+    while Length(Result) < MaxCount do begin
+      Best := -1;
+      for i:=0 to High(Scores) do begin
+        if (Scores[i] > 0) and ((Best < 0) or (Scores[i] > Scores[Best])) then
+          Best := i;
+      end;
+      if Best < 0 then
+        Break;
+      AddUnique(Result, TableNames[Best]);
+      Scores[Best] := 0;
+    end;
+  finally
+    Asked.Free;
+    KnownParts.Free;
+    Parts.Free;
+  end;
+end;
+
+function PlanDetailTables(const TableNames: TStringArray; const Sources: TAiTableSources;
   MaxDetail: Integer): TStringArray;
 var
   Name: String;
+  Planned: TStringArray;
+  i: Integer;
+
+  procedure AddMentioned(const Text: String);
+  var
+    Found: String;
+  begin
+    for Found in FindMentionedTables(Text, TableNames) do
+      AddUnique(Planned, Found);
+  end;
+
 begin
-  Result := nil;
-  for Name in FindMentionedTables(Prompt, TableNames) do
-    AddUnique(Result, Name);
-  for Name in FindMentionedTables(Sql, TableNames) do
-    AddUnique(Result, Name);
-  if IndexOfText(TableNames, ActiveObject) >= 0 then
-    AddUnique(Result, TableNames[IndexOfText(TableNames, ActiveObject)]);
+  Planned := nil;
+  AddMentioned(Sources.Prompt);
+  AddMentioned(Sources.Sql);
+  if Length(Sources.Recent) > 0 then
+    AddMentioned(Sources.Recent[0]);
+  for Name in FindPartlyMentionedTables(Sources.Prompt, TableNames, Planned, MAXPARTLYMENTIONED) do
+    AddUnique(Planned, Name);
+  for i:=1 to High(Sources.Recent) do
+    AddMentioned(Sources.Recent[i]);
+  Result := Planned;
+  if IndexOfText(TableNames, Sources.ActiveObject) >= 0 then
+    AddUnique(Result, TableNames[IndexOfText(TableNames, Sources.ActiveObject)]);
   if Length(TableNames) <= MaxDetail then begin
     for Name in TableNames do
       AddUnique(Result, Name);

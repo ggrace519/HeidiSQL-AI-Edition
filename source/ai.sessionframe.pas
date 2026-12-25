@@ -78,8 +78,9 @@ begin
   FRows.AddMessageRow('', FLabelProfileState);
   FLabelSent := TLabel.Create(Self);
   FLabelSent.Caption := _('Sent to the provider with each request: table and column names, types, keys, '
-    + 'comments, approximate row counts, the notes below, and the SQL or question you ask about. '
-    + 'No table data.');
+    + 'comments, approximate row counts, the notes below, your message with the earlier ones of the '
+    + 'conversation, and the SQL in the query editor (or only the selected part), including any '
+    + 'values in it. No table data.');
   FRows.AddMessageRow(_('Shared data:'), FLabelSent);
   FMemoNotes := TMemo.Create(Self);
   FMemoNotes.ScrollBars := ssAutoVertical;

@@ -14,9 +14,7 @@ uses
 type
   TAiSchemaInput = record
     Database: String;
-    Prompt: String;        // The user's question, scanned for table names
-    Sql: String;           // Current or selected SQL, scanned for table names
-    ActiveObject: String;  // Table or view selected in the tree, may be empty
+    Tables: TAiTableSources; // Texts scanned for table names
     ConnectionBusy: Boolean; // A query thread uses the connection, see TAiHostState
     Budget: TAiContextBudget;
   end;
@@ -223,8 +221,7 @@ begin
     Names[t] := Tables[t].Name;
 
   Started := GetTickCount64;
-  Planned := PlanDetailTables(Names, Input.Prompt, Input.Sql, Input.ActiveObject,
-    Input.Budget.MaxDetailTables);
+  Planned := PlanDetailTables(Names, Input.Tables, Input.Budget.MaxDetailTables);
   LoadPlanned(Planned);
   Neighbours := ForeignKeyNeighbours(Tables, Planned);
   if Length(Planned) + Length(Neighbours) > Input.Budget.MaxDetailTables then

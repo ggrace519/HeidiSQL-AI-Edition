@@ -14,14 +14,19 @@ type
   TSqlEffect = (seModifiesData, seModifiesSchema);
   TSqlEffects = set of TSqlEffect;
 
-// The SQL to insert into the editor: the body of the first fence tagged sql or an SQL dialect,
-// else of the first untagged fence, else the whole answer if it is bare SQL (starts with an SQL
-// keyword, ends with ";" and contains no prose). Empty if there is no recognizable SQL.
-function ExtractSql(const Answer: String): String;
+  TAiAnswerPart = record
+    IsSql: Boolean;
+    Text: String;
+  end;
+  TAiAnswerParts = array of TAiAnswerPart;
 
-// All fenced code blocks tagged sql (or a dialect) or untagged, in order. The UI offers each one,
-// as answers often contain a query and separate CREATE INDEX statements.
-function ExtractSqlBlocks(const Answer: String): TStringArray;
+// An answer as shown in the chat: text and SQL blocks in order, without reasoning and without the
+// Markdown fence lines. SQL is the body of a fence tagged sql (or a dialect) or untagged, or the
+// whole answer if it is bare SQL (starts with an SQL keyword, ends with ";" and contains no
+// prose). Text loses its Markdown bold markers, as it is shown as plain text. Other fences stay
+// part of the text. An unclosed fence (an answer still streaming) runs to the end. Empty parts are
+// left out.
+function AnswerParts(const Answer: String): TAiAnswerParts;
 
 // Deny by default: a statement counts as read-only only if it starts with SELECT, WITH, SHOW,
 // EXPLAIN, DESCRIBE, DESC, VALUES or TABLE and contains no data- or schema-changing keyword and
@@ -74,58 +79,6 @@ begin
     Result := Copy(Result, 1, Pos(' ', Result) - 1);
 end;
 
-type
-  TFence = record
-    Tag: String;
-    Body: String;
-  end;
-
-// All fenced blocks of at least three backticks; a block closes with a run at least as long
-function Fences(const Text: String): TArray<TFence>;
-var
-  Lines: TStringArray;
-  i, j, Run: Integer;
-  Line: String;
-  Body: TStringArray;
-  Fence: TFence;
-begin
-  Result := nil;
-  Lines := SplitLines(Text);
-  i := 0;
-  while i < Length(Lines) do begin
-    Line := Lines[i].Trim;
-    Run := BacktickRun(Line);
-    if Run >= 3 then begin
-      Fence.Tag := FenceTag(Line, Run);
-      Body := nil;
-      j := i + 1;
-      while (j < Length(Lines)) and (BacktickRun(Lines[j].Trim) < Run) do begin
-        SetLength(Body, Length(Body) + 1);
-        Body[High(Body)] := Lines[j];
-        Inc(j);
-      end;
-      Fence.Body := String.Join(#10, Body).Trim;
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Fence;
-      i := j;
-    end;
-    Inc(i);
-  end;
-end;
-
-function ExtractSqlBlocks(const Answer: String): TStringArray;
-var
-  Fence: TFence;
-begin
-  Result := nil;
-  for Fence in Fences(StripThinking(Answer)) do begin
-    if ((Fence.Tag = '') or InList(Fence.Tag, SQLFENCETAGS)) and (Fence.Body <> '') then begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Fence.Body;
-    end;
-  end;
-end;
-
 function FirstWord(const Text: String): String;
 var
   i: Integer;
@@ -149,27 +102,81 @@ begin
   Result := False;
 end;
 
-function ExtractSql(const Answer: String): String;
-var
-  Text: String;
-  Fence: TFence;
-  All: TArray<TFence>;
+function IsBareSql(const Text: String): Boolean;
 begin
+  Result := InList(FirstWord(Text), BARESTARTKEYWORDS) and Text.EndsWith(';')
+    and (Pos('```', Text) = 0) and not HasSentenceBoundary(Text);
+end;
+
+// Removes the ** around bold words; a single ** in a line stays
+function WithoutBoldMarkers(const Line: String): String;
+var
+  OpenPos, ClosePos: Integer;
+begin
+  Result := Line;
+  repeat
+    OpenPos := Pos('**', Result);
+    if OpenPos = 0 then
+      Break;
+    ClosePos := Pos('**', Result, OpenPos + 2);
+    if ClosePos = 0 then
+      Break;
+    Delete(Result, ClosePos, 2);
+    Delete(Result, OpenPos, 2);
+  until False;
+end;
+
+function AnswerParts(const Answer: String): TAiAnswerParts;
+var
+  Parts: TAiAnswerParts;
+  Lines, Prose, Body: TStringArray;
+  Text, Line, Tag: String;
+  i, Run: Integer;
+
+  procedure AddPart(IsSql: Boolean; const PartText: String);
+  begin
+    if PartText = '' then
+      Exit;
+    SetLength(Parts, Length(Parts) + 1);
+    Parts[High(Parts)].IsSql := IsSql;
+    Parts[High(Parts)].Text := PartText;
+  end;
+
+begin
+  Parts := nil;
   Text := StripThinking(Answer);
-  All := Fences(Text);
-  for Fence in All do begin
-    if InList(Fence.Tag, SQLFENCETAGS) and (Fence.Body <> '') then
-      Exit(Fence.Body);
+  if IsBareSql(Text) then begin
+    AddPart(True, Text);
+    Exit(Parts);
   end;
-  for Fence in All do begin
-    if (Fence.Tag = '') and (Fence.Body <> '') then
-      Exit(Fence.Body);
+  Lines := SplitLines(Text);
+  Prose := nil;
+  i := 0;
+  while i < Length(Lines) do begin
+    Line := Lines[i].Trim;
+    Inc(i);
+    Run := BacktickRun(Line);
+    if Run < 3 then begin
+      Prose := Prose + [WithoutBoldMarkers(Lines[i-1])];
+      Continue;
+    end;
+    Tag := FenceTag(Line, Run);
+    Body := nil;
+    // A block closes with a run at least as long as the one that opened it
+    while (i < Length(Lines)) and (BacktickRun(Lines[i].Trim) < Run) do begin
+      Body := Body + [Lines[i]];
+      Inc(i);
+    end;
+    Inc(i);
+    if (Tag = '') or InList(Tag, SQLFENCETAGS) then begin
+      AddPart(False, String.Join(#10, Prose).Trim);
+      Prose := nil;
+      AddPart(True, String.Join(#10, Body).Trim);
+    end else
+      Prose := Prose + Body;
   end;
-  if (Length(All) = 0) and InList(FirstWord(Text), BARESTARTKEYWORDS)
-    and Text.EndsWith(';') and not HasSentenceBoundary(Text) then
-    Result := Text
-  else
-    Result := '';
+  AddPart(False, String.Join(#10, Prose).Trim);
+  Result := Parts;
 end;
 
 // Replaces comments, string literals and quoted identifiers with spaces, under one dialect

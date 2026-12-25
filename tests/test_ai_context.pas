@@ -17,6 +17,9 @@ type
     procedure MentionsInQuotedSql;
     procedure PlanPriorityOrder;
     procedure PlanAllTablesWhenFew;
+    procedure FollowUpKeepsTablesOfTheConversation;
+    procedure PartlyMentionedRelatedTableFirst;
+    procedure CommonWordsFindNoTables;
     procedure PlanCappedAtMax;
     procedure NeighboursFromForeignKeys;
     procedure FormatDetailedTable;
@@ -32,6 +35,26 @@ type
   end;
 
 implementation
+
+function Sources(const Prompt, Sql, ActiveObject: String): TAiTableSources;
+begin
+  Result := Default(TAiTableSources);
+  Result.Prompt := Prompt;
+  Result.Sql := Sql;
+  Result.ActiveObject := ActiveObject;
+end;
+
+// More tables than fit in detail: only what a request points to is planned
+function ManyTables(const Extra: array of String): TStringArray;
+var
+  i: Integer;
+begin
+  Result := nil;
+  for i:=1 to 120 do
+    Result := Result + ['zz' + IntToStr(i)];
+  for i:=0 to High(Extra) do
+    Result := Result + [Extra[i]];
+end;
 
 function Col(const Name, DataType: String; PK: Boolean = False; NotNull: Boolean = False;
   const Comment: String = ''): TAiSchemaColumn;
@@ -118,7 +141,7 @@ begin
   SetLength(Names, 40);
   for i:=0 to High(Names) do
     Names[i] := 't' + IntToStr(i);
-  Plan := PlanDetailTables(Names, 'compare t5 and t3', 'SELECT * FROM t9', 't7', 25);
+  Plan := PlanDetailTables(Names, Sources('compare t5 and t3', 'SELECT * FROM t9', 't7'), 25);
   AssertEquals('only prioritised tables when many', 4, Length(Plan));
   AssertEquals('t3', Plan[0]);
   AssertEquals('t5', Plan[1]);
@@ -130,9 +153,34 @@ procedure TAiContextTest.PlanAllTablesWhenFew;
 var
   Plan: TStringArray;
 begin
-  Plan := PlanDetailTables(['a', 'b', 'c'], 'about c', '', '', 25);
+  Plan := PlanDetailTables(['a', 'b', 'c'], Sources('about c', '', ''), 25);
   AssertEquals(3, Length(Plan));
   AssertEquals('mentioned first', 'c', Plan[0]);
+end;
+
+procedure TAiContextTest.FollowUpKeepsTablesOfTheConversation;
+var
+  Input: TAiTableSources;
+begin
+  Input := Sources('add their address', '', 'zz7');
+  Input.Recent := ['top customers'#10'SELECT * FROM customers', 'orders of today'];
+  AssertEquals('latest turn, partly named, older turn, selected table',
+    'customers,customer_addresses,supplier_address,orders,zz7',
+    String.Join(',', PlanDetailTables(ManyTables(['supplier_address', 'customer_addresses',
+      'customers', 'orders']), Input, 25)));
+end;
+
+procedure TAiContextTest.PartlyMentionedRelatedTableFirst;
+begin
+  AssertEquals('CustomerAddress,address_types',
+    String.Join(',', FindPartlyMentionedTables('add their addresses', ['address_types',
+      'supplier_address_history', 'customers', 'CustomerAddress'], ['customers'], 2)));
+end;
+
+procedure TAiContextTest.CommonWordsFindNoTables;
+begin
+  AssertEquals(0, Length(FindPartlyMentionedTables('show only the data from this table',
+    ['table_data', 'show_list', 'the_all'], [], 5)));
 end;
 
 procedure TAiContextTest.PlanCappedAtMax;
@@ -147,7 +195,7 @@ begin
     Names[i] := 'tab' + IntToStr(i);
     Prompt := Prompt + ' ' + Names[i];
   end;
-  AssertEquals(25, Length(PlanDetailTables(Names, Prompt, '', '', 25)));
+  AssertEquals(25, Length(PlanDetailTables(Names, Sources(Prompt, '', ''), 25)));
 end;
 
 procedure TAiContextTest.NeighboursFromForeignKeys;
@@ -309,7 +357,7 @@ begin
   for i:=1 to 20000 do
     Script := Script + 'SELECT col_' + IntToStr(i) + ' FROM table_' + IntToStr(i mod 3000) + ';'#10;
   Started := GetTickCount64;
-  AssertTrue('found some', Length(PlanDetailTables(Names, 'q', Script, '', 25)) = 25);
+  AssertTrue('found some', Length(PlanDetailTables(Names, Sources('q', Script, ''), 25)) = 25);
   AssertTrue('took ' + IntToStr(GetTickCount64 - Started) + ' ms', GetTickCount64 - Started < 1000);
 end;
 

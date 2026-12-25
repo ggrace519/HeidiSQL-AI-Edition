@@ -21,6 +21,9 @@ type
     procedure HistoryLimitedToLastTurns;
     procedure HistoryExcludesReasoning;
     procedure HistoryShortensLongAnswers;
+    procedure HistoryDropsOldestToFit;
+    procedure LatestLongAnswerKeptWithinLimit;
+    procedure RecentTextsNewestFirst;
     procedure QueryErrorRemembered;
     procedure LateDataAfterCancelIgnored;
     procedure LateDataAfterClearIgnored;
@@ -155,8 +158,47 @@ procedure TAiConversationTest.HistoryShortensLongAnswers;
 begin
   FConv.MaxHistoryAnswerChars := 10;
   AddDone('q', StringOfChar('x', 50));
+  AddDone('q2', StringOfChar('y', 50));
   AssertEquals(StringOfChar('x', 10) + #10'[...]', FConv.History[1].Content);
+  AssertEquals('latest answer is what a follow-up works on', StringOfChar('y', 50), FConv.History[3].Content);
   AssertEquals('turn itself unchanged', 50, Length(FConv[0].Answer));
+end;
+
+procedure TAiConversationTest.HistoryDropsOldestToFit;
+var
+  H: TAiChatMessages;
+begin
+  AddDone('q1', StringOfChar('a', 40));
+  AddDone('q2', StringOfChar('b', 40));
+  AddDone('q3', StringOfChar('c', 40));
+  H := FConv.History(100);
+  AssertEquals('two of three turns', 4, Length(H));
+  AssertEquals('q2', H[0].Content);
+  AssertEquals('q3', H[2].Content);
+end;
+
+procedure TAiConversationTest.LatestLongAnswerKeptWithinLimit;
+var
+  H: TAiChatMessages;
+begin
+  AddDone('q1', StringOfChar('a', 500));
+  H := FConv.History(100);
+  AssertEquals(2, Length(H));
+  AssertEquals(StringOfChar('a', 98) + #10'[...]', H[1].Content);
+end;
+
+procedure TAiConversationTest.RecentTextsNewestFirst;
+var
+  Id: Integer;
+  Texts: TStringArray;
+begin
+  AddDone('q1', '<think>secret_table</think>a1');
+  Id := FConv.StartTurn(atFixError, 'Fix', 'h', 'c', 'FROM orders');
+  FConv.CancelTurn(Id);
+  Texts := FConv.RecentTexts;
+  AssertEquals(2, Length(Texts));
+  AssertEquals('cancelled turn counts', 'FROM orders', Texts[0].Trim);
+  AssertEquals('no reasoning', 'a1', Texts[1].Trim);
 end;
 
 procedure TAiConversationTest.LateDataAfterCancelIgnored;
