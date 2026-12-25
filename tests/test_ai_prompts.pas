@@ -17,6 +17,10 @@ type
     procedure SystemPromptOmitsEmptySections;
     procedure SystemPromptWithoutDialect;
     procedure GenerateUsesQuestion;
+    procedure GenerateSendsEditorSqlBeforeQuestion;
+    procedure HistoryPromptLeavesOutEditorSql;
+    procedure HistoryPromptKeepsSqlOfOtherTasks;
+    procedure MessagesAsTextShowsEverything;
     procedure ExplainFencesSql;
     procedure OptimizeAsksForSameResult;
     procedure FixErrorContainsErrorAndSql;
@@ -38,7 +42,8 @@ begin
   Result.ContextNotes := 'Amounts are in cents.';
   Result.SchemaContext := 'orders (~12k rows)'#10'  id int PK'#10;
   Result.UserText := 'How many orders today?';
-  Result.Sql := 'SELECT * FROM orders';
+  if Task <> atGenerate then
+    Result.Sql := 'SELECT * FROM orders';
   Result.ErrorMessage := 'Unknown column ''x''';
 end;
 
@@ -89,6 +94,49 @@ end;
 procedure TAiPromptsTest.GenerateUsesQuestion;
 begin
   AssertEquals('How many orders today?', TaskPrompt(Input(atGenerate)));
+end;
+
+procedure TAiPromptsTest.GenerateSendsEditorSqlBeforeQuestion;
+var
+  I: TAiPromptInput;
+begin
+  I := Input(atGenerate);
+  I.Sql := 'SELECT 1';
+  AssertEquals('SQL in my editor now:'#10'```sql'#10'SELECT 1'#10'```'#10#10'How many orders today?',
+    TaskPrompt(I));
+  I.SqlIsSelection := True;
+  AssertTrue(TaskPrompt(I).StartsWith('SQL I have selected in my editor:'#10));
+end;
+
+procedure TAiPromptsTest.HistoryPromptLeavesOutEditorSql;
+var
+  I: TAiPromptInput;
+begin
+  I := Input(atGenerate);
+  I.Sql := 'SELECT old_version';
+  AssertEquals('How many orders today?', HistoryPrompt(I));
+end;
+
+procedure TAiPromptsTest.HistoryPromptKeepsSqlOfOtherTasks;
+var
+  Task: TAiTask;
+  I: TAiPromptInput;
+begin
+  for Task in [atExplain, atOptimize, atFixError] do begin
+    I := Input(Task);
+    AssertTrue('sql', Pos('SELECT * FROM orders', HistoryPrompt(I)) > 0);
+    AssertTrue('remark', HistoryPrompt(I).EndsWith('How many orders today?'));
+    I.Sql := StringOfChar('x', 5000);
+    AssertTrue('long sql is cut', Length(HistoryPrompt(I)) < 2000);
+  end;
+  AssertTrue('error', Pos('Error: Unknown column ''x''', HistoryPrompt(Input(atFixError))) > 0);
+end;
+
+procedure TAiPromptsTest.MessagesAsTextShowsEverything;
+begin
+  AssertEquals('=== system ==='#10'rules'#10#10'=== user ==='#10'q1'#10#10'=== assistant ==='#10'a1',
+    MessagesAsText([AiChatMessage(crSystem, 'rules'#10), AiChatMessage(crUser, 'q1'),
+      AiChatMessage(crAssistant, 'a1')]));
 end;
 
 procedure TAiPromptsTest.ExplainFencesSql;

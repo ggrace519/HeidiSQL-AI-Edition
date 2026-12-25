@@ -27,8 +27,12 @@ type
     FProfile: TAiProfile;
     FKey: String;
     FShownKey: String;
+    FEditorSqlLimit: Integer;  // Of the session shown, see SessionEditorSqlLimit
+    FEditorStamp: String;      // Editor state the note above the prompt box describes
     FShutDown: Boolean;
     procedure TimerTick(Sender: TObject);
+    procedure Idle(Sender: TObject; var Done: Boolean);
+    procedure UpdateEditorNote;
     procedure RunTask(const Request: TAiTaskRequest);
     procedure RunEditorTask(Task: TAiTask);
     procedure PanelSend(const Text: String);
@@ -98,6 +102,7 @@ begin
   FPanel.Width := EnsureRange(FForm.ScaleDesignToForm(AppSettings.ReadInt(asAiPanelWidth)),
     FForm.ScaleDesignToForm(MINPANELWIDTH),
     Max(FForm.ScaleDesignToForm(MINPANELWIDTH), Host.ClientWidth div 2));
+  FPanel.SetSqlHighlighter(SqlHighlighter);
   FPanel.OnSend := PanelSend;
   FPanel.OnCancel := PanelCancel;
   FPanel.OnClear := PanelClear;
@@ -112,10 +117,12 @@ begin
   FSplitter.ResizeStyle := rsPattern;
   FSplitter.MinSize := FForm.ScaleDesignToForm(MINPANELWIDTH);
   SetPanelVisible(AppSettings.ReadBool(asAiPanelVisible));
+  Application.AddOnIdleHandler(Idle);
 end;
 
 destructor TAiController.Destroy;
 begin
+  Application.RemoveOnIdleHandler(Idle);
   if AiController = Self then
     AiController := nil;
   // Shutdown normally ran already, while AppSettings still existed
@@ -170,6 +177,36 @@ begin
     FPanel.ShowQueryError(Conversation.LastErrorMessage)
   else
     FPanel.ShowQueryError('');
+  FEditorSqlLimit := 0;
+  if Host.HasQueryTab and Assigned(Host.Connection) then
+    FEditorSqlLimit := SessionEditorSqlLimit(Host.SessionPath);
+  UpdateEditorNote;
+end;
+
+procedure TAiController.UpdateEditorNote;
+var
+  Editor: TAiEditorSql;
+begin
+  FEditorStamp := ActiveEditorStamp;
+  Editor := Default(TAiEditorSql);
+  if FEditorSqlLimit > 0 then
+    Editor := ActiveEditorSql(FEditorSqlLimit);
+  if Editor.LineCount = 0 then
+    FPanel.SetEditorNote('', False)
+  else if Editor.TooLong and Editor.IsSelection then
+    FPanel.SetEditorNote(_('The selected SQL is too long to send. Select a smaller part.'), True)
+  else if Editor.TooLong then
+    FPanel.SetEditorNote(_('The editor text is too long to send along. Select the part your message is about.'), True)
+  else if Editor.IsSelection then
+    FPanel.SetEditorNote(f_('Sent along: selected SQL, %d line(s)', [Editor.LineCount]), False)
+  else
+    FPanel.SetEditorNote(f_('Sent along: SQL in the editor, %d line(s)', [Editor.LineCount]), False);
+end;
+
+procedure TAiController.Idle(Sender: TObject; var Done: Boolean);
+begin
+  if (not FShutDown) and FPanel.Visible and (ActiveEditorStamp <> FEditorStamp) then
+    UpdateEditorNote;
 end;
 
 procedure TAiController.Generate;
@@ -297,10 +334,7 @@ begin
   if Host.HasQueryTab then
     Conversation := FConversations.Find(Host.ConversationKey);
   try
-    if Assigned(Conversation) then
-      Problem := PrepareAiRequest(Host, Request, Conversation.History, Prepared)
-    else
-      Problem := PrepareAiRequest(Host, Request, nil, Prepared);
+    Problem := PrepareAiRequest(Host, Request, Conversation, Prepared);
   except
     // E.g. the server failed while reading the schema: report it here instead of a crash dialog
     on E:Exception do
@@ -312,8 +346,8 @@ begin
   end;
 
   Conversation := FConversations.Get(Host.ConversationKey);
-  TurnId := Conversation.StartTurn(Request.Task, Prepared.Title, Prepared.UserMessage,
-    Prepared.ContextSent);
+  TurnId := Conversation.StartTurn(Request.Task, Prepared.Title, Prepared.HistoryMessage,
+    Prepared.ContextSent, Prepared.TableText);
   FTracker.Start(Host.ConversationKey, TurnId);
   FProfile := Prepared.Profile;
   FKey := Prepared.Key;

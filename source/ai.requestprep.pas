@@ -9,7 +9,7 @@ unit ai.requestprep;
 interface
 
 uses
-  SysUtils, ai.types, ai.profiles, ai.http, ai.hostcontext;
+  SysUtils, ai.types, ai.profiles, ai.http, ai.conversation, ai.hostcontext;
 
 type
   TAiTaskRequest = record
@@ -24,20 +24,28 @@ type
     Profile: TAiProfile;
     Key: String;           // Only kept to remove it from server error texts
     Title: String;         // Shown above the answer
-    UserMessage: String;   // Task message as sent
-    ContextSent: String;   // System message as sent
+    HistoryMessage: String; // The request as repeated in later ones
+    ContextSent: String;   // All messages as sent
+    TableText: String;     // The user's words and SQL, to find the tables of follow-ups
     CacheOnly: Boolean;    // Schema was read from the cache, the connection was busy
   end;
 
 // Returns '' and fills Prepared, or returns a message for the user explaining what is missing.
+// Conversation holds the earlier turns; nil without any.
 function PrepareAiRequest(const Host: TAiHostState; const Request: TAiTaskRequest;
-  const History: TAiChatMessages; out Prepared: TAiPrepared): String;
+  Conversation: TAiConversation; out Prepared: TAiPrepared): String;
+// Longest editor text sent with a question in this session, 0 when no question can be sent
+function SessionEditorSqlLimit(const SessionPath: String): Integer;
 
 implementation
 
 uses
   apphelpers, ai.session, ai.appprofiles, ai.keystore, ai.prompts, ai.requestbuild, ai.context,
-  ai.schemasource, ai.uitext, ai.text;
+  ai.schemasource, ai.uitext, ai.text, ai.budget;
+
+const
+  // Enough of a statement to find its tables again
+  MAXTABLETEXTCHARS = 20000;
 
 function ResolveProfile(const ProfileId: String; out Profile: TAiProfile): String;
 var
@@ -63,6 +71,17 @@ begin
       + sLineBreak + ProfileProblemsText(Problems);
 end;
 
+function SessionEditorSqlLimit(const SessionPath: String): Integer;
+var
+  Settings: TAiSessionSettings;
+  Profile: TAiProfile;
+begin
+  Result := 0;
+  Settings := LoadAiSessionSettings(SessionPath);
+  if Settings.Enabled and (ResolveProfile(Settings.ProfileId, Profile) = '') then
+    Result := EditorSqlLimit(Profile.MaxContextChars);
+end;
+
 function TaskTitle(const Request: TAiTaskRequest; const Sql: String): String;
 var
   FirstLine, ErrorLine: String;
@@ -85,7 +104,7 @@ begin
 end;
 
 function PrepareAiRequest(const Host: TAiHostState; const Request: TAiTaskRequest;
-  const History: TAiChatMessages; out Prepared: TAiPrepared): String;
+  Conversation: TAiConversation; out Prepared: TAiPrepared): String;
 var
   Settings: TAiSessionSettings;
   KeyProblem: String;
@@ -93,6 +112,9 @@ var
   SchemaInput: TAiSchemaInput;
   Schema: TAiSchemaResult;
   Input: TAiPromptInput;
+  Messages, History: TAiChatMessages;
+  Msg: TAiChatMessage;
+  HistoryChars: Integer;
 begin
   Prepared := Default(TAiPrepared);
   if not Host.HasQueryTab then
@@ -123,7 +145,18 @@ begin
   Input.DatabaseName := Host.Database;
   Input.ContextNotes := Settings.ContextNotes;
   Input.UserText := Request.UserText;
-  if Request.Task <> atGenerate then begin
+  if Request.Task = atGenerate then begin
+    Input.Sql := Trim(Host.Sql);
+    Input.SqlIsSelection := Host.SqlIsSelection;
+    if Host.SqlTruncated
+      or (Length(Input.Sql) > EditorSqlLimit(Prepared.Profile.MaxContextChars)) then begin
+      // A selection says what the question is about, so leaving it out would mislead the model.
+      // A long script is left out; the note above the prompt box says so.
+      if Host.SqlIsSelection then
+        Exit(_('The selected SQL is too long to send. Select a smaller part.'));
+      Input.Sql := '';
+    end;
+  end else begin
     Input.Sql := Request.Sql;
     if Trim(Input.Sql) = '' then begin
       // Sending a cut-off query would make the model explain or rewrite something else
@@ -142,25 +175,39 @@ begin
   end;
 
   SchemaInput := Default(TAiSchemaInput);
+  History := nil;
+  HistoryChars := 0;
+  if Assigned(Conversation) then begin
+    History := Conversation.History(HistoryLimit(Prepared.Profile.MaxContextChars, Length(Input.Sql)));
+    for Msg in History do
+      Inc(HistoryChars, Length(Msg.Content));
+    SchemaInput.Tables.Recent := Conversation.RecentTexts;
+  end;
   SchemaInput.Database := Host.Database;
-  SchemaInput.Prompt := Request.UserText;
-  // Tables of the SQL being worked on; for Generate, those of the editor text
+  SchemaInput.Tables.Prompt := Request.UserText;
+  // Tables of the SQL being worked on; for Generate, those of the editor text, however long
   if Request.Task = atGenerate then
-    SchemaInput.Sql := Host.Sql
+    SchemaInput.Tables.Sql := Host.Sql
   else
-    SchemaInput.Sql := Input.Sql;
+    SchemaInput.Tables.Sql := Input.Sql;
+  SchemaInput.Tables.ActiveObject := Host.ActiveObject;
   SchemaInput.ConnectionBusy := Host.ConnectionBusy;
-  SchemaInput.ActiveObject := Host.ActiveObject;
   SchemaInput.Budget := DefaultContextBudget;
-  SchemaInput.Budget.MaxChars := Prepared.Profile.MaxContextChars;
+  SchemaInput.Budget.MaxChars := SchemaLimit(Prepared.Profile.MaxContextChars, Length(Input.Sql),
+    HistoryChars);
   Schema := GatherSchemaContext(Host.Connection, SchemaInput);
   Input.SchemaContext := Schema.Context;
   Prepared.CacheOnly := Schema.CacheOnly;
 
   Prepared.Title := TaskTitle(Request, Input.Sql);
-  Prepared.ContextSent := SystemPrompt(Input);
-  Prepared.UserMessage := TaskPrompt(Input);
-  Prepared.Spec := ChatRequestSpec(Prepared.Profile, Prepared.Key, BuildMessages(Input, History));
+  Messages := BuildMessages(Input, History);
+  Prepared.ContextSent := MessagesAsText(Messages);
+  Prepared.HistoryMessage := HistoryPrompt(Input);
+  Prepared.TableText := Request.UserText;
+  // The editor's SQL is read anew for every question, so only the SQL of other tasks is kept
+  if Request.Task <> atGenerate then
+    Prepared.TableText := Prepared.TableText + #10 + Utf8Truncate(Input.Sql, MAXTABLETEXTCHARS);
+  Prepared.Spec := ChatRequestSpec(Prepared.Profile, Prepared.Key, Messages);
   Result := '';
 end;
 

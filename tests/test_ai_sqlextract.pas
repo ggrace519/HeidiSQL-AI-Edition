@@ -20,8 +20,11 @@ type
   end;
 
   TSqlExtractTest = class(TTestCase)
+  private
+    // The answer's parts on one line each, "S:" for SQL and "T:" for text
+    function Parts(const Answer: String): String;
   published
-    procedure SqlFenceWins;
+    procedure TextAroundSqlFence;
     procedure DialectTaggedFence;
     procedure FenceInfoStringWithExtraWords;
     procedure UntaggedFenceAsFallback;
@@ -30,7 +33,9 @@ type
     procedure CrLfAnswer;
     procedure BareSqlAnswer;
     procedure ProseIsNotSql;
-    procedure AllSqlBlocks;
+    procedure TextAndSqlInOrder;
+    procedure UnclosedFenceWhileStreaming;
+    procedure BoldMarkersOnlyRemovedFromText;
   end;
 
   TSqlEffectsTest = class(TTestCase)
@@ -105,72 +110,100 @@ end;
 
 { TSqlExtractTest }
 
-procedure TSqlExtractTest.SqlFenceWins;
-const
-  Answer = 'Here you go:'#10'```text'#10'not this'#10'```'#10'```sql'#10 +
-    'SELECT COUNT(*) FROM orders;'#10'```'#10'```sql'#10'SELECT 2;'#10'```';
+function TSqlExtractTest.Parts(const Answer: String): String;
+var
+  Part: TAiAnswerPart;
 begin
-  AssertEquals('SELECT COUNT(*) FROM orders;', ExtractSql(Answer));
+  Result := '';
+  for Part in AnswerParts(Answer) do begin
+    if Result <> '' then
+      Result := Result + '|';
+    if Part.IsSql then
+      Result := Result + 'S:' + Part.Text
+    else
+      Result := Result + 'T:' + Part.Text;
+  end;
+end;
+
+procedure TSqlExtractTest.TextAroundSqlFence;
+begin
+  AssertEquals('S:SELECT COUNT(*) FROM orders;|S:SELECT 2;', Parts('```sql'#10
+    + 'SELECT COUNT(*) FROM orders;'#10'```'#10'```sql'#10'SELECT 2;'#10'```'));
 end;
 
 procedure TSqlExtractTest.DialectTaggedFence;
 begin
-  AssertEquals('SELECT 1', ExtractSql('```PostgreSQL'#10'SELECT 1'#10'```'));
-  AssertEquals('SELECT 1', ExtractSql('```mysql'#10'SELECT 1'#10'```'));
+  AssertEquals('S:SELECT 1', Parts('```PostgreSQL'#10'SELECT 1'#10'```'));
+  AssertEquals('S:SELECT 1', Parts('```mysql'#10'SELECT 1'#10'```'));
 end;
 
 procedure TSqlExtractTest.FenceInfoStringWithExtraWords;
 begin
-  AssertEquals('SELECT 1', ExtractSql('```sql title="q"'#10'SELECT 1'#10'```'));
+  AssertEquals('S:SELECT 1', Parts('```sql title="q"'#10'SELECT 1'#10'```'));
 end;
 
 procedure TSqlExtractTest.UntaggedFenceAsFallback;
 begin
-  AssertEquals('SELECT a,'#10'  b'#10'FROM t', ExtractSql('Try:'#10'```'#10'SELECT a,'#10'  b'#10'FROM t'#10'```'));
+  AssertEquals('T:Try:|S:SELECT a,'#10'  b'#10'FROM t',
+    Parts('Try:'#10'```'#10'SELECT a,'#10'  b'#10'FROM t'#10'```'));
 end;
 
 procedure TSqlExtractTest.ForeignFenceSkipped;
-const
-  Answer = '```python'#10'print(1)'#10'```'#10'Then:'#10'```'#10'SELECT 3'#10'```';
 begin
-  AssertEquals('SELECT 3', ExtractSql(Answer));
+  AssertEquals('body stays in the text', 'T:print(1)'#10'Then:|S:SELECT 3',
+    Parts('```python'#10'print(1)'#10'```'#10'Then:'#10'```'#10'SELECT 3'#10'```'));
 end;
 
 procedure TSqlExtractTest.LongerFenceContainingBackticks;
 begin
-  AssertEquals('SELECT 1 -- see ```x```'#10'```', ExtractSql('````sql'#10'SELECT 1 -- see ```x```'#10'```'#10'````'));
+  AssertEquals('S:SELECT 1 -- see ```x```'#10'```',
+    Parts('````sql'#10'SELECT 1 -- see ```x```'#10'```'#10'````'));
 end;
 
 procedure TSqlExtractTest.CrLfAnswer;
 begin
-  AssertEquals('SELECT 1', ExtractSql('```sql'#13#10'SELECT 1'#13#10'```'#13#10));
+  AssertEquals('T:Here:|S:SELECT 1', Parts('Here:'#13#10'```sql'#13#10'SELECT 1'#13#10'```'#13#10));
 end;
 
 procedure TSqlExtractTest.BareSqlAnswer;
 begin
-  AssertEquals('with x as (select 1) select * from x;',
-    ExtractSql('  with x as (select 1) select * from x;  '));
-  AssertEquals('after thinking', 'SELECT 1;', ExtractSql('<think>hmm</think>SELECT 1;'));
+  AssertEquals('S:with x as (select 1) select * from x;',
+    Parts('  with x as (select 1) select * from x;  '));
+  AssertEquals('after thinking', 'S:SELECT 1;', Parts('<think>hmm</think>SELECT 1;'));
 end;
 
 procedure TSqlExtractTest.ProseIsNotSql;
+const
+  PROSE: array[0..3] of String = ('I cannot answer that without the table name.',
+    'With these columns you can count orders.', 'Show me. Then SELECT 1;',
+    'Select the orders table first');
+var
+  Text: String;
 begin
-  AssertEquals('prose', '', ExtractSql('I cannot answer that without the table name.'));
-  AssertEquals('empty', '', ExtractSql(''));
-  AssertEquals('starts with SQL word', '', ExtractSql('With these columns you can count orders.'));
-  AssertEquals('sentences', '', ExtractSql('Show me. Then SELECT 1;'));
-  AssertEquals('no semicolon', '', ExtractSql('Select the orders table first'));
+  for Text in PROSE do
+    AssertEquals('T:' + Text, Parts(Text));
+  AssertEquals('empty', '', Parts(''));
 end;
 
-procedure TSqlExtractTest.AllSqlBlocks;
-var
-  Blocks: TStringArray;
+procedure TSqlExtractTest.TextAndSqlInOrder;
 begin
-  Blocks := ExtractSqlBlocks('```sql'#10'SELECT 1;'#10'```'#10'text'#10'```python'#10'x'#10'```'#10 +
-    '```'#10'CREATE INDEX i ON t(a);'#10'```'#10'```sql'#10'```');
-  AssertEquals('python and empty blocks skipped', 2, Length(Blocks));
-  AssertEquals('SELECT 1;', Blocks[0]);
-  AssertEquals('CREATE INDEX i ON t(a);', Blocks[1]);
+  AssertEquals('empty blocks left out', 'T:First:|S:SELECT 1;|T:Then:|S:CREATE INDEX i ON t(a);|T:Done.',
+    Parts('First:'#10#10'```sql'#10'SELECT 1;'#10'```'#10#10'Then:'#10'  ```'#10
+      + '  CREATE INDEX i ON t(a);'#10'  ```'#10'```sql'#10'```'#10'Done.'));
+end;
+
+procedure TSqlExtractTest.UnclosedFenceWhileStreaming;
+begin
+  AssertEquals('T:Sure:|S:SELECT id', Parts('Sure:'#10'```sql'#10'SELECT id'));
+  AssertEquals('just opened', 'T:Sure:', Parts('Sure:'#10'```sql'));
+  AssertEquals('text starting with an SQL keyword', 'T:With the address:|S:SELECT 1;',
+    Parts('With the address:'#10'```sql'#10'SELECT 1;'));
+end;
+
+procedure TSqlExtractTest.BoldMarkersOnlyRemovedFromText;
+begin
+  AssertEquals('T:1. Most orders or total?'#10'2 ** 3|S:SELECT ''**a**''',
+    Parts('1. **Most orders** or **total**?'#10'2 ** 3'#10'```sql'#10'SELECT ''**a**'''#10'```'));
 end;
 
 { TSqlEffectsTest }

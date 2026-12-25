@@ -501,7 +501,19 @@ if TargetOS=&apos;win64&apos; then
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="source\ai.answerdisplay.pas"/>
+        <Filename Value="source\ai.budget.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="source\ai.sqlcard.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="source\ai.turnview.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="source\ai.chatview.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>

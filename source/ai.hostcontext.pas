@@ -9,7 +9,7 @@ unit ai.hostcontext;
 interface
 
 uses
-  SysUtils, dbconnection, apphelpers;
+  SysUtils, SynEditHighlighter, dbconnection, apphelpers;
 
 type
   TAiHostState = record
@@ -22,16 +22,30 @@ type
     Database: String;
     ActiveObject: String;      // Selected table or view in the database tree
     Sql: String;               // Selected text or the whole editor text, only with WithSql
-    SqlTruncated: Boolean;     // Sql was cut at MAXSQLCHARS
+    SqlTruncated: Boolean;     // Sql was cut at MAXEDITORSQLCHARS
+    SqlIsSelection: Boolean;   // Sql is the selected text
     // A query tab is running a batch on the connection. Between two statements the connection is
     // briefly unlocked, so IsLockedByThread alone is not enough to know it is safe to use.
     ConnectionBusy: Boolean;
     Dialect: String;           // e.g. "MySQL 8.0.35"
   end;
 
+  // What the active editor would contribute to a question
+  TAiEditorSql = record
+    LineCount: Integer;        // 0: nothing but blanks
+    IsSelection: Boolean;
+    TooLong: Boolean;          // More than the given number of characters
+  end;
+
 // WithSql also reads the editor text, which can be large; only needed when sending
 function CaptureHostState(WithSql: Boolean): TAiHostState;
 function QueryTabExists(TabNumber: Integer): Boolean;
+// Changes whenever the active query tab, its text or its selection does. Cheap enough for idle time.
+function ActiveEditorStamp: String;
+// Reads at most about MaxChars characters, so it stays fast with huge scripts
+function ActiveEditorSql(MaxChars: Integer): TAiEditorSql;
+// Highlighter of the query editors, set to the dialect of the active connection
+function SqlHighlighter: TSynCustomHighlighter;
 // Conversation key of the active query tab, '' without one. Cheap enough for action updates.
 function ActiveConversationKey: String;
 // Puts Sql into the editor of the given tab, at the cursor (replacing a selection) or replacing
@@ -44,11 +58,7 @@ function FailedStatementSql(Thread: TQueryThread): String;
 implementation
 
 uses
-  Classes, SynEdit, main, ai.conversations;
-
-const
-  // Larger editor texts are not sent; see TAiHostState.SqlTruncated
-  MAXSQLCHARS = 100000;
+  Classes, SynEdit, SynEditTypes, main, ai.budget, ai.conversations, ai.text;
 
 function FindTab(TabNumber: Integer): TQueryTab;
 begin
@@ -104,12 +114,13 @@ begin
     Tab := MainForm.QueryTabs.ActiveTab;
     Result.TabNumber := Tab.Number;
     if WithSql then begin
-      if Tab.Memo.SelAvail then
-        Result.Sql := Tab.Memo.SelText
+      Result.SqlIsSelection := Tab.Memo.SelAvail;
+      if Result.SqlIsSelection then
+        Result.Sql := Trim(Tab.Memo.SelText)
       else
-        Result.Sql := Tab.Memo.Text;
-      Result.SqlTruncated := Length(Result.Sql) > MAXSQLCHARS;
-      Result.Sql := Copy(Result.Sql, 1, MAXSQLCHARS);
+        Result.Sql := Trim(Tab.Memo.Text);
+      Result.SqlTruncated := Length(Result.Sql) > MAXEDITORSQLCHARS;
+      Result.Sql := Utf8Truncate(Result.Sql, MAXEDITORSQLCHARS, '');
     end;
   end;
 
@@ -133,6 +144,63 @@ end;
 function QueryTabExists(TabNumber: Integer): Boolean;
 begin
   Result := FindTab(TabNumber) <> nil;
+end;
+
+function ActiveEditorStamp: String;
+var
+  Memo: TSynEdit;
+begin
+  Result := '';
+  if (MainForm = nil) or (csDestroying in MainForm.ComponentState)
+    or (not MainForm.QueryTabs.HasActiveTab) then
+    Exit;
+  Memo := MainForm.QueryTabs.ActiveTab.Memo;
+  Result := Format('%d %d %d:%d %d:%d', [MainForm.QueryTabs.ActiveTab.Number, Memo.ChangeStamp,
+    Memo.BlockBegin.X, Memo.BlockBegin.Y, Memo.BlockEnd.X, Memo.BlockEnd.Y]);
+end;
+
+function ActiveEditorSql(MaxChars: Integer): TAiEditorSql;
+var
+  Memo: TSynEdit;
+  Sql, Line: String;
+  Chars, First, Last, i: Integer;
+begin
+  Result := Default(TAiEditorSql);
+  if (MainForm = nil) or (not MainForm.QueryTabs.HasActiveTab) then
+    Exit;
+  Memo := MainForm.QueryTabs.ActiveTab.Memo;
+  Result.IsSelection := Memo.SelAvail;
+  First := 0;
+  Last := Memo.Lines.Count - 1;
+  if Result.IsSelection then begin
+    // Only the lines selected in full. A column selection has none.
+    First := Memo.BlockBegin.Y;
+    Last := Memo.BlockEnd.Y - 2;
+    if Memo.SelectionMode = smColumn then
+      Last := First - 1;
+  end;
+  Chars := 0;
+  for i:=First to Last do begin
+    Inc(Chars, Length(Trim(Memo.Lines[i])));
+    if Chars > MaxChars then begin
+      Result.LineCount := Last - First + 1;
+      Result.TooLong := True;
+      Exit;
+    end;
+  end;
+  if Result.IsSelection then
+    Sql := Trim(Memo.SelText)
+  else
+    Sql := Trim(Memo.Text);
+  Result.TooLong := Length(Sql) > MaxChars;
+  if Sql <> '' then
+    for Line in SplitLines(Sql) do
+      Inc(Result.LineCount);
+end;
+
+function SqlHighlighter: TSynCustomHighlighter;
+begin
+  Result := MainForm.SynSQLSynUsed;
 end;
 
 function PutSqlIntoQueryTab(TabNumber: Integer; const Sql: String; ReplaceAll: Boolean): Boolean;
